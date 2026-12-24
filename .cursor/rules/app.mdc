@@ -1,0 +1,75 @@
+---
+description: 目录页、灯箱、账号、回报，以及 Pages Function、认证与 D1/KV 约定
+globs: public/**,index.html,src/**,functions/**,migrations/**
+alwaysApply: false
+---
+
+# 前端约定
+
+- 主站逻辑全部内联在 `public/index.html`，目录数据只从 `window.CATALOGUE` 读取。
+- 界面文案保持繁体中文。后端英文 `error` 必须映射到现有 `FB_ERRORS` / `EA_ERRORS`，不要把原文直接显示给用户。对不上的错误退回通用失败文案。
+- 新增会返回给页面的英文 `error` 时，同步补上对应中文。目前未单独映射的包括密码超过 128 字、昵称超过 40 字。
+- 查找天体用 `OBJECTS_BY_I[o.i]`。增删条目后不要假设数组下标等于 `i`。
+- 本地图 URL 必须经 `imgUrl()`，以便带上 `IMG_VER`。
+- 替换 `public/assets/photos/` 中的文件后递增 `IMG_VER`。
+- 根目录 `index.html` 的资源路径必须加 `public/` 前缀。一览页只渲染有缩略图的条目，卡片链到原图；没有编号时用 `label` 当标题。
+
+# 弹层与滚动
+
+- 小型下拉 z-index：`.ms-pop` 30，`.obs-time-pop` / `.acct-pop` 40。同类互斥，点外部或 Esc 关闭。
+- 满版弹窗 z-index：`#lightbox` 200、`#fb-modal` 210、`#fb-del-modal` 215、`#auth-modal` 220。
+- 新增满版弹窗时，z-index 落在 200–220，并同步 `syncBodyLock` 与 `public/index.html` 顶部层级表。
+- 满版弹窗打开时用 `position:fixed` 锁背景滚动；小型下拉不锁。
+- 账号下拉在 `.hero` 内，受 `overflow:hidden` 裁切；邮箱登录/注册/改密必须走 `#auth-modal`。
+
+# 筛选与渲染
+
+- 改星等/视径/纬度阈值时，若对应快捷筛选已开启，要带着新阈值一起更新。
+- 纬度快捷筛选写入的 DEC 区间必须等于当前适宜赤纬窗口。
+- 统计条只统计当前筛选结果。空星等/视径显示 `—`，且不满足够亮或够大。
+- 星等或视径为空时，对应快捷筛选和区间筛选都排除该条。
+- 重置只清筛选和排序，不要顺手改观测时刻、纬度或两个阈值。
+- 表头排序与 `#sort` 下拉必须同步。高级筛选默认收起，`#adv-count` 显示已启用条件数。
+- RA 区间按直线比较，不要做成跨 0h 的环形区间。
+- 宽度 ≤1000px 使用卡片布局，单元格保留 `data-label`。
+
+# 灯箱与回报交互
+
+- 灯箱单击关闭与双击缩放共用 `LB_DBL_MS`（400ms）判定窗口。
+- 放大时禁止左右切换。捏合结束后忽略随后的 pointerup/click，避免误关。
+- 回报弹窗有 `form` / `mine` 两个视图；未登录只显示登录提示。右上角 `#mine-open` 打开我的回报，表格下方 `#fb-open` 打开表单；两者是同一弹窗。
+- 从回报访客视图登录成功后，保持弹窗打开并切回登录前要去的视图。
+- 注册和改密都要核对确认密码；两次不一致时不要提交。
+- 删除回报必须经过 `#fb-del-modal` 确认。
+- `/api/me` 失败时隐藏 `#acct` 与 `#fb-cta`，不要留下点了没反应的按钮。
+
+# 路由与响应
+
+- 只有 `/api/*` 进入 `src/index.js`。未知路径返回 `404` + `{ error }`。
+- JSON 响应使用 `src/http.js` 的 `json()`，并带 `cache-control: no-store`。
+- 业务错误抛 `HttpError`。429 同时写 `Retry-After` 与 JSON 字段 `retry_after`。
+- 未捕获异常只回 `{ error: "internal error" }`，细节写日志。
+
+# 认证
+
+- Cookie 一律走 `cookieHeader` / `clearCookieHeader`：`__Host-`、`Secure`、`HttpOnly`、`SameSite=Lax`、`Path=/`。
+- 会话只在 KV 存 `users.id`；用户资料每次查 D1。
+- `requireUser` 未登录回 401；`requireAdmin` 非 admin 回 403。
+- OAuth `redirect_uri` 只信任 `SITE_URL` 主机、`*.pages.dev`、`localhost`、`127.0.0.1`。
+- GitHub 请求必须带 `User-Agent: harako-site`。
+- 密码用 PBKDF2-SHA256，100000 次迭代，格式 `pbkdf2$<iter>$<salt>$<hash>`，校验用恒定时间比较。
+- 注册限流：每 IP 每小时 10 次。登录：每邮箱 10 次、每 IP 30 次。改密：每用户 10 次。
+- 登录失败不区分邮箱不存在与密码错误。重复邮箱注册回 409。
+- 注册成功后写入会话 cookie。改密只更新密码，不删除该用户的其他会话。
+- OAuth 校验失败抛 `HttpError`，直接把错误回给浏览器，不重定向回首页。
+
+# 回报与数据
+
+- 创建回报：内容 1–2000 字，`target` 截到 64 字，滚动 1 小时窗口最多 5 条。
+- 删除自己的回报时，「不存在」与「不是本人」都回 404。
+- 用户列表最多 50 条；管理员列表最多 200 条，默认 `status=new`。
+- 合法状态只有 `new`、`triaged`、`done`、`wontfix`。
+- 企业微信通知放 `ctx.waitUntil`；失败只记日志。正文截到 500 字，并带 hostname。
+- 新迁移只追加 `migrations/000N_*.sql`。D1 迁移不可回滚，加字段前先确认线上依赖。
+- 保留 `idx_feedback_review` 与 `idx_feedback_user`，避免免费额度被全表扫描吃掉。
+- `users` 唯一约束是 `(provider, provider_uid)`。GitHub 邮箱允许为空。
