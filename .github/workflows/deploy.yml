@@ -6,7 +6,7 @@
 #   CLOUDFLARE_API_TOKEN  — Account.Cloudflare Pages:Edit，外加 D1:Edit 与 Workers KV Storage:Edit
 #   CLOUDFLARE_ACCOUNT_ID — Cloudflare 控制台右侧 / Workers & Pages 概览可见
 #
-# OAuth 与企微 webhook 是 Pages secret，不在这个流程里，Worker 上的旧值也不会跟着过来。
+# OAuth 与企微 webhook 是 Pages secret，不在这个流程里。
 # 生产和预发各写一次：
 #   npx wrangler pages secret put GITHUB_CLIENT_ID --project-name harako-site
 #   npx wrangler pages secret put GITHUB_CLIENT_ID --project-name harako-site --env preview

@@ -7,16 +7,18 @@ alwaysApply: false
 # 前端约定
 
 - 主站逻辑全部内联在 `public/index.html`，目录数据只从 `window.CATALOGUE` 读取。
+- 由脚本渲染的容器（表头、表格、统计条、多选下拉、排序下拉、星表缩写、灯箱标题与署名）在 HTML 里保持为空，不要提交渲染后的 DOM 快照。
 - 界面文案保持繁体中文。后端英文 `error` 必须映射到现有 `FB_ERRORS` / `EA_ERRORS`，不要把原文直接显示给用户。对不上的错误退回通用失败文案。
-- 新增会返回给页面的英文 `error` 时，同步补上对应中文。目前未单独映射的包括密码超过 128 字、昵称超过 40 字。
+- 429 先按 `retry_after` 单独提示「請約 N 分鐘後再試」（`fbRateLimitText` / `authRateLimitText`，按分钟向上取整、最长 60 分钟），不查映射表。
+- 新增会返回给页面的英文 `error` 时，同步补上对应中文。目前未单独映射、会退回通用文案的有：密码超过 128 字、昵称超过 40 字、回报内容超过 2000 字，以及改密弹窗里的 `not signed in`（会话过期）。删除回报时的 `feedback not found` 视同删除成功，不提示。
 - 查找天体用 `OBJECTS_BY_I[o.i]`。增删条目后不要假设数组下标等于 `i`。
-- 本地图 URL 必须经 `imgUrl()`，以便带上 `IMG_VER`。
+- `public/index.html` 里的本地图 URL 必须经 `imgUrl()`，以便带上 `IMG_VER`。根目录 `index.html` 没有 `imgUrl()`，只补 `public/` 前缀。
 - 替换 `public/assets/photos/` 中的文件后递增 `IMG_VER`。
 - 根目录 `index.html` 的资源路径必须加 `public/` 前缀。一览页只渲染有缩略图的条目，卡片链到原图；没有编号时用 `label` 当标题。
 
 # 弹层与滚动
 
-- 小型下拉 z-index：`.ms-pop` 30，`.obs-time-pop` / `.acct-pop` 40。同类互斥，点外部或 Esc 关闭。
+- 小型下拉 z-index：`.ms-pop` 30，`.obs-time-pop` / `.acct-pop` 40。所有小型下拉同时只开一个：都经 `registerPopover` 登记，打开任一个前用 `closeOtherPopovers` 关掉其余；点外部或 Esc 关闭。开合状态一律读 `pop.hidden`，不另存变量。新增小型下拉时 z-index 落在 30–40，并同样登记。
 - 满版弹窗 z-index：`#lightbox` 200、`#fb-modal` 210、`#fb-del-modal` 215、`#auth-modal` 220。
 - 新增满版弹窗时，z-index 落在 200–220，并同步 `syncBodyLock` 与 `public/index.html` 顶部层级表。
 - 满版弹窗打开时用 `position:fixed` 锁背景滚动；小型下拉不锁。
@@ -41,7 +43,7 @@ alwaysApply: false
 - 从回报访客视图登录成功后，保持弹窗打开并切回登录前要去的视图。
 - 注册和改密都要核对确认密码；两次不一致时不要提交。
 - 删除回报必须经过 `#fb-del-modal` 确认。
-- `/api/me` 失败时隐藏 `#acct` 与 `#fb-cta`，不要留下点了没反应的按钮。
+- `#acct` 与 `#fb-cta` 默认隐藏，`/api/me` 与 `/api/auth/providers` 都成功才显示，不要留下点了没反应的按钮。
 
 # 路由与响应
 
@@ -65,11 +67,11 @@ alwaysApply: false
 
 # 回报与数据
 
-- 创建回报：内容 1–2000 字，`target` 截到 64 字，滚动 1 小时窗口最多 5 条。
+- 创建回报：内容 1–2000 字，`target` 截到 64 字。限流按 `feedback_submissions` 计数：滚动 1 小时内最多 5 条，插入回报时在同一个 batch 里记一笔；删除回报不动这张表，配额不会释放。
 - 删除自己的回报时，「不存在」与「不是本人」都回 404。
 - 用户列表最多 50 条；管理员列表最多 200 条，默认 `status=new`。
 - 合法状态只有 `new`、`triaged`、`done`、`wontfix`。
 - 企业微信通知放 `ctx.waitUntil`；失败只记日志。正文截到 500 字，并带 hostname。
 - 新迁移只追加 `migrations/000N_*.sql`。D1 迁移不可回滚，加字段前先确认线上依赖。
-- 保留 `idx_feedback_review` 与 `idx_feedback_user`，避免免费额度被全表扫描吃掉。
+- 保留 `idx_feedback_review`、`idx_feedback_user` 与 `idx_feedback_submissions_user`，避免免费额度被全表扫描吃掉。
 - `users` 唯一约束是 `(provider, provider_uid)`。GitHub 邮箱允许为空。

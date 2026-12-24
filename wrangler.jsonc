@@ -4,12 +4,10 @@
   "pages_build_output_dir": "./public",
   "compatibility_date": "2026-09-22",
 
-  // Cloudflare Pages，不再是 Worker。
-  // 静态文件由 Pages 直接从 public/ 发出；/api/* 走 functions/。
-  // 生产入口是 https://harako-site.pages.dev 。国内打不开 *.workers.dev，
-  // *.pages.dev 可以。自订网域 harako.us.ci 不写在这里：
-  // wrangler 没有 pages domain 命令，要在 Pages 控制台挂，而且必须先把
-  // 同名网域从旧 Worker 上拆掉，否则会冲突。
+  // Cloudflare Pages 项目：静态文件由 Pages 直接从 public/ 发出；/api/* 走 functions/。
+  // 生产入口是 https://harako-site.pages.dev ，*.pages.dev 在国内可以打开。
+  // 自订网域 harako.us.ci 不写在这里：wrangler 没有 pages domain 命令，
+  // 要在 Pages 控制台挂。
 
   "kv_namespaces": [
     { "binding": "SESSIONS", "id": "972eb298ba0b49bbb3c81bbc270f647f" }
@@ -30,7 +28,7 @@
 
   // 顶层配置给本地 `wrangler pages dev` 和生产部署（生产分支 main）。
   // env.preview 给其余分支，目前是 dev。Pages 只有 production / preview
-  // 两个环境名，不能再沿用 Worker 的 env.dev。
+  // 两个环境名。
   //
   // KV、D1、vars 不可继承：预发只要覆盖其中一项，三项都得重写。
   // 这里预发挂的是另一套 KV 与 D1，跑 dev 不会动到生产的帐号和回报。
@@ -52,7 +50,7 @@
 
       // SITE_URL 必须跟着预发域名走：OAuth 的 redirect_uri 会拿它跟请求的
       // hostname 比对，不改的话预发登入会被导回生产站。
-      // 预发不再挂自订网域，直接用 dev 分支的 pages.dev 别名。
+      // 预发不挂自订网域，直接用 dev 分支的 pages.dev 别名。
       "vars": {
         "SITE_URL": "https://dev.harako-site.pages.dev"
       }

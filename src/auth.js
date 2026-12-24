@@ -3,7 +3,7 @@ import { HttpError, json, readCookie, cookieHeader, clearCookieHeader } from "./
 const SESSION_TTL = 60 * 60 * 24 * 30;
 const STATE_TTL = 60 * 10;
 
-// 两个 GitHub 请求都必须带 UA：Worker 的出口是 Cloudflare 的共享 IP，GitHub 会把
+// 两个 GitHub 请求都必须带 UA：Pages Function 的出口是 Cloudflare 的共享 IP，GitHub 会把
 // 共享 IP 上没有 UA 的请求当爬虫，api.github.com 直接回 403，token 交换端点回 429。
 const USER_AGENT = "harako-site";
 
