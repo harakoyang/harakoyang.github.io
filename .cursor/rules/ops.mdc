@@ -1,0 +1,57 @@
+---
+description: 本地开发、部署、密钥、回报脚本、Git 工作流与代码审查约定
+alwaysApply: true
+---
+
+# 环境
+
+- 这是 Cloudflare Pages 项目 `harako-site`，静态目录 `public/`。
+- 生产：`main` → `harako` D1 + 生产 KV，`SITE_URL=https://harako.us.ci`。
+- 预发：`dev` → `harako-dev` D1 + 预发 KV，`SITE_URL=https://dev.harako-site.pages.dev`。
+- `env.preview` 必须重写 KV、D1、vars；漏写应直接失败，避免连上生产库。
+- 自定义域名只在 Pages 控制台挂到生产，不要写进 `wrangler.jsonc`。
+
+# 本地与发布
+
+- 本地先 `npm run db:init`，再 `npm run dev`。
+- 远程迁移：生产 `npm run db:migrate`，预发 `npm run db:migrate:preview`。
+- GitHub Actions 在 push `main`/`dev` 时先迁移再 `wrangler pages deploy`。
+- Pages secrets 需分别写入 production 与 preview：`GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`WECOM_WEBHOOK_URL`。
+- 生产与预发可以共用同一个企业微信群；通知正文里的 hostname 用来区分环境。
+- Actions 需要 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。
+
+# 密钥与脚本
+
+- 禁止提交 `.dev.vars`、`cloudflare-token.txt`、`github-token.txt`、`oauth-secrets.txt`。本地密钥写 `.dev.vars`；回报脚本令牌写 `cloudflare-token.txt`。
+- `scripts/localdb.py` 是回报脚本共用的库访问层。`feedback_list.py`、`feedback_add.py`、`feedback_status.py`、`feedback_delete.py` 默认访问远程 D1。
+- `--env preview` 使用预发库；`--db <sqlite>` 使用本地文件。
+- `feedback_list.py` 可用 `--status`、`--login`、`--user-id`、`--json`。写入和删除用 `--login` 或 `--user-id` 指定用户。同一登录名对应多个账号时必须改用 `--user-id`。
+- 脚本写入/删除仍遵守每小时 5 条与「只能删指定用户自己的回报」。
+- 不要把 Worker 时代的旧 secret 或旧自定义域名配置直接搬回 Pages。
+
+# Git 工作流约定
+
+- 没有用户明确指令，不做任何 `git commit` / `git push`，也不执行会影响线上的命令（远程 D1 迁移、`wrangler pages deploy`、改 Pages secret 等）；改完文件停在工作区等验证。本地 `npm run db:init` 与 `npm run dev` 只影响本地，可以正常跑。
+- 本地只保留 `dev` 分支；所有提交、推送只针对 `dev`，**不允许直推 `main`**（`git push origin dev:main` 同样禁止）。
+- 每次推送前检查这次改动、规则文档有没有留下旧逻辑，有就先改掉并停下给我确认，规则文档必须全文确认。
+- 提交后用 SSH 推 `dev`：`git push origin dev`。
+- 合 main 用存储的 git 凭据走 GitHub REST API：建 `dev → main` 的 PR 并在 GitHub 上合并（`git credential fill` 取 PAT 不回显，repo 从 remote 推导）。
+- **禁止本地合并**：不在本地执行 `git merge` / `git rebase` 后再推送，所有合并都在 GitHub 完成；上述任何一步卡住就立即停下告知用户，不做任何别的尝试（不换途径、不强推、不本地合并）。
+- 多会话同时修改时，任何会话发起的推送都应把工作区全部改动一并提交推送（先看 `git status`）。
+- 开发过程中生成的临时文件（脚本、草稿、调试输出、IDE 分享打包等），在该需求确认无误并推送 dev 时一并删掉，不为此改 .gitignore。
+- 跑浏览器测试（含派浏览器子代理、启动自动化浏览器）之前必须先跟我确认，未确认不要执行。
+
+## 环境（Windows / PowerShell 5.1）
+
+- `git credential fill` 的输出在 PowerShell 里可能是单个多行字符串：必须先按换行拆分（`-split`，处理 CRLF）再取 `password=` / `username=` 行；直接对结果取 `[0]` 只会拿到一个字符，会误判 token 失效（API 返回 401）。取 PAT 后以 `Authorization: Bearer <token>` 认证 GitHub API。
+- 用 Invoke-RestMethod / Invoke-WebRequest 发送含中文的 body 时，必须先转为 UTF-8 字节流：`[Text.Encoding]::UTF8.GetBytes($json)`，并设 ContentType 为 `application/json; charset=utf-8`；直接传字符串会按 Latin-1 编码导致中文变成 `?`。
+- PowerShell 5.1 不支持 `&&` 和 bash heredoc（`<<'EOF'`）；链式命令用 `;`/`if ($?)`，多行文本用 here-string `@" ... "@`。
+
+# 代码审查规范
+
+用户要检查改动（「检查修改」「代码审查」「看一下改得对不对」「review」等），或一批改动收尾自检时，按下列规范检查，有问题就以序号列表逐项列出，并给出修改建议，不要只复述 diff。
+
+1. **逻辑是否正确、优雅**：行为对不对；有没有多余兜底、死代码、绕弯写法；能删的中间状态就删，参数 / 返回值用不上就收掉。
+2. **是否符合原有开发规范、风格，无冲突**：跟仓库现有规范、约定、命名和对照关系一致（例如 `public/index.html` 与 `src/` 的接口错误文案、根目录 `index.html` 的 `public/` 资源前缀、规则文档与 `CLAUDE.md` 索引）；不要引入和现有实现打架的写法。
+3. **是否有残留、没改完整**：旧注释 / 规则文档 / 对称路径（`public/index.html` 与根目录 `index.html`、页面文案与接口错误、规则正文与 `CLAUDE.md`）有没有漏改；删功能时调用方、样式、规范说明是否一起清掉。
+4. **只做正向描述**：审查意见、修改建议、注释和规则文档只写当前行为；不描述旧逻辑，不做旧逻辑兼容。
