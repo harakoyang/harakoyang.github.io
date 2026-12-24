@@ -19,23 +19,24 @@ alwaysApply: true
 - Pages secrets 需分别写入 production 与 preview：`GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`WECOM_WEBHOOK_URL`。
 - 生产与预发可以共用同一个企业微信群；通知正文里的 hostname 用来区分环境。
 - Actions 需要 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。
+- OAuth 回调登记：GitHub OAuth App 填 `<站点>/api/auth/callback`，Google 填 `<站点>/api/auth/callback/google`；生产与预发各用一套 OAuth 凭据。GitHub OAuth App 只能填一个回调地址，生产站只有登记的那个主机能用 GitHub 登录。
 
 # 密钥与脚本
 
-- 禁止提交 `.dev.vars`、`cloudflare-token.txt`、`github-token.txt`、`oauth-secrets.txt`。本地密钥写 `.dev.vars`；回报脚本令牌写 `cloudflare-token.txt`。
-- `scripts/localdb.py` 是回报脚本共用的库访问层。`feedback_list.py`、`feedback_add.py`、`feedback_status.py`、`feedback_delete.py` 默认访问远程 D1。
-- `--env preview` 使用预发库；`--db <sqlite>` 使用本地文件。
-- `feedback_list.py` 可用 `--status`、`--login`、`--user-id`、`--json`。写入和删除用 `--login` 或 `--user-id` 指定用户。同一登录名对应多个账号时必须改用 `--user-id`。
-- 脚本写入/删除仍遵守每小时 5 条与「只能删指定用户自己的回报」。
-- 不要把 Worker 时代的旧 secret 或旧自定义域名配置直接搬回 Pages。
+- 禁止提交 `.dev.vars`、`cloudflare-token.txt`、`github-token.txt`、`oauth-secrets.txt`。本地密钥写 `.dev.vars`；回报脚本令牌写 `cloudflare-token.txt`；合 main 用的 GitHub fine-grained PAT 写在 `github-token.txt`（首个非注释行）。
+- `scripts/localdb.py` 是回报脚本共用的库访问层。`feedback_list.py`、`feedback_add.py`、`feedback_status.py`、`feedback_delete.py` 默认访问**生产**远程 D1（`harako`）。
+- `--env preview` 使用预发库；`--db <sqlite>` 使用本地文件，本地库在 `.wrangler/state/v3/d1/miniflare-D1DatabaseObject/` 下。
+- `feedback_list.py [--status S] [--login 用户 | --user-id ID] [--json]`：不带 `--status` 时列出全部状态；按用户过滤最多 50 条，否则最多 200 条。
+- `feedback_add.py (--login 用户 | --user-id ID) --content 内容 [--target 对象]`；`feedback_status.py --id 编号 --status S`；`feedback_delete.py --id 编号 (--login 用户 | --user-id ID)`。状态 S 只能是 `new` / `triaged` / `done` / `wontfix`。同一登录名对应多个账号时必须改用 `--user-id`。
+- 脚本写入与接口共用 `feedback_submissions` 限流（每人滚动 1 小时 5 条，删除不释放配额）；删除只能删指定用户自己的回报。脚本写入不推送企业微信。
 
 # Git 工作流约定
 
-- 没有用户明确指令，不做任何 `git commit` / `git push`，也不执行会影响线上的命令（远程 D1 迁移、`wrangler pages deploy`、改 Pages secret 等）；改完文件停在工作区等验证。本地 `npm run db:init` 与 `npm run dev` 只影响本地，可以正常跑。
+- 没有用户明确指令，不做任何 `git commit` / `git push`，也不执行会影响线上的命令（远程 D1 迁移、`wrangler pages deploy` / `npm run deploy`、改 Pages secret、回报脚本不带 `--db` 时的写入 / 改状态 / 删除等）；改完文件停在工作区等验证。本地 `npm run db:init` 与 `npm run dev` 只影响本地，可以正常跑。
 - 本地只保留 `dev` 分支；所有提交、推送只针对 `dev`，**不允许直推 `main`**（`git push origin dev:main` 同样禁止）。
 - 每次推送前检查这次改动、规则文档有没有留下旧逻辑，有就先改掉并停下给我确认，规则文档必须全文确认。
-- 提交后用 SSH 推 `dev`：`git push origin dev`。
-- 合 main 用存储的 git 凭据走 GitHub REST API：建 `dev → main` 的 PR 并在 GitHub 上合并（`git credential fill` 取 PAT 不回显，repo 从 remote 推导）。
+- `origin` 用 SSH 地址 `git@github.com:harakoyang/harakoyang.github.io.git`；提交后 `git push origin dev`。
+- 合 main 用 `github-token.txt` 里的 fine-grained PAT 走 GitHub REST API：建 `dev → main` 的 PR 并在 GitHub 上合并（token 取首个非注释行，不回显；repo 从 remote 推导）。
 - **禁止本地合并**：不在本地执行 `git merge` / `git rebase` 后再推送，所有合并都在 GitHub 完成；上述任何一步卡住就立即停下告知用户，不做任何别的尝试（不换途径、不强推、不本地合并）。
 - 多会话同时修改时，任何会话发起的推送都应把工作区全部改动一并提交推送（先看 `git status`）。
 - 开发过程中生成的临时文件（脚本、草稿、调试输出、IDE 分享打包等），在该需求确认无误并推送 dev 时一并删掉，不为此改 .gitignore。
@@ -43,7 +44,8 @@ alwaysApply: true
 
 ## 环境（Windows / PowerShell 5.1）
 
-- `git credential fill` 的输出在 PowerShell 里可能是单个多行字符串：必须先按换行拆分（`-split`，处理 CRLF）再取 `password=` / `username=` 行；直接对结果取 `[0]` 只会拿到一个字符，会误判 token 失效（API 返回 401）。取 PAT 后以 `Authorization: Bearer <token>` 认证 GitHub API。
+- 本节只针对 PowerShell 5.1 终端；Claude Code 的 Bash 工具是 Git Bash，可以用 `&&` 和 heredoc。
+- 读 PAT：`$token = (Get-Content github-token.txt -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^#' } | Select-Object -First 1)`，以 `Authorization: Bearer $token` 认证 GitHub API；不要把 token 打到输出里。
 - 用 Invoke-RestMethod / Invoke-WebRequest 发送含中文的 body 时，必须先转为 UTF-8 字节流：`[Text.Encoding]::UTF8.GetBytes($json)`，并设 ContentType 为 `application/json; charset=utf-8`；直接传字符串会按 Latin-1 编码导致中文变成 `?`。
 - PowerShell 5.1 不支持 `&&` 和 bash heredoc（`<<'EOF'`）；链式命令用 `;`/`if ($?)`，多行文本用 here-string `@" ... "@`。
 

@@ -16,16 +16,17 @@ alwaysApply: true
 
 - Cloudflare Pages 从 `public/` 直接发出静态文件；`/api/*` 由 Pages Function 处理。
 - 主站页面：`public/index.html`，目录数据：`public/assets/catalogue.js`。
-- 仓库根目录 `index.html` 是 GitHub Pages 用的缩略图一览，资源路径带 `public/` 前缀，并链回 `https://harako.us.ci/`。
+- 仓库根目录 `index.html` 是 GitHub Pages（`https://harakoyang.github.io/`，从 `main` 根目录发布，推 `dev` 不影响它）用的缩略图一览，资源路径带 `public/` 前缀，并链回 `https://harako.us.ci/`。
 - 一览页只列出有缩略图的条目；点卡片在新标签打开原图。没有编号时用名称当标题。
-- 若 `/api/me` 不可用（例如纯静态托管），隐藏账号与回报入口，目录本身仍可浏览。
+- 账号与回报入口默认隐藏，`/api/me` 与 `/api/auth/providers` 都成功才显示；纯静态托管时目录本身仍可浏览。
 
 # 目录数据
 
-- `window.CATALOGUE` 由 Excel「天体观测」表生成，含 `legend`、`glossary`、`objects`。
-- 当前共 142 条。每条字段：`i`、`mag`/`magText`、`size`/`sizeText`、`ids`、`cats`、`label`、`ra`/`raText`、`dec`/`decText`、`con`/`conName`、`img`。
+- `window.CATALOGUE` 由 Excel「天体观测」表生成，含 `legend`、`glossary`、`objects`。Excel 与生成脚本不在仓库里，仓库只有生成结果；改数据时直接改 `catalogue.js`，并提醒用户同步回 Excel。
+- `legend` 是表头说明，页面不读取；其中 `dec` 文案与页面的 ±60° 窗口不一致，不要拿来当界面文案。
+- 当前共 142 条。每条字段：`i`、`mag`/`magText`、`size`/`sizeText`、`ids`、`cats`、`label`、`ra`/`raText`、`dec`/`decText`、`con`/`conName`、`img`（`thumb`、`full`、`source`、`credit`、`title`）。
 - `i` 是稳定编号，删除条目后不重排；灯箱与查找一律用 `i`，不用数组下标。`i` 可以是小数（如 M82 的 `35.5`）。
-- 图片在 `public/assets/photos/`，通常成对：缩略图 `*-thumb.jpg` 与原图。替换本地图后必须递增 `IMG_VER`。
+- 图片在 `public/assets/photos/`，通常成对：缩略图 `*-thumb.jpg` 与原图。文件编号不一定等于 `i`（如 `i=6` 对应 `catalogue-005`），找图一律以 `img.thumb` / `img.full` 为准。替换本地图后必须递增 `IMG_VER`。
 - 星表缩写：M、NGC、IC、LDN、LBN、Sh 2、Barnard、vdB、HIP、DWB。
 
 # 首页展示
@@ -49,12 +50,12 @@ alwaysApply: true
 
 # 筛选、统计与排序
 
-- 快捷筛选：最適觀測（三项全符合）、星等、视径、排除纬度外天区。
+- 快捷筛选：最適觀測（三项全符合）、星等、视径、排除纬度外天区。chip 把阈值写进高级筛选区间：星等上限 = 星等阈值，视径下限 = 视径阈值，DEC 区间 = 适宜赤纬窗口。chip 是否亮起看对应区间是否恰好等于这些值，手动填同样的值也会亮，并计入高级筛选的条件数。
 - 重置只清空筛选并恢复默认排序，不改观测时刻、纬度、星等阈值和视径阈值。没有筛选时重置按钮不可用。
 - 统计条显示「目前顯示 / 总数」「最適觀測」「緯度外天區」；「最適觀測」卡片可当作快捷开关，「緯度外天區」只显示数量。
 - 高级筛选默认收起，按钮上显示已启用的条件数。条件包括：月份、星等区间、视径区间、编号/中英文名搜索、所属星表、RA 区间、DEC 区间、星座。
 - 搜索对编号、名称、星座做繁简归一（OpenCC 字形表，另补 燄→焰、鍊→链、義大利=意大利）。
-- 多选下拉提供全选/清除，并显示每项计数；改观测时刻后月份选项与计数同步更新。
+- 多选下拉提供全选/清除，并显示每项计数；计数按全目录统计，不随其他筛选变化。改观测时刻后月份选项与计数同步更新。选中超过 2 项时按钮显示「已選 N 項」。
 - 区间上限小于下限时标红并提示「上限不可小於下限」。RA 夹在 `0–24`，DEC 夹在 `-90–90`。RA 区间按直线比较，不能跨过 0h。
 - 星等或视径为空的条目，在对应快捷筛选或区间生效时会被排除。
 - 排序列：月份、名称、星等、视径、RA、DEC、星座。表头与工具栏的排序下拉同步；窄屏主要用这个下拉。空值永远排在最后；同值再按赤经、再按 `i`。
@@ -77,15 +78,17 @@ alwaysApply: true
 - GitHub / Google 走整页 OAuth；邮箱走站内弹窗，可在登录与注册间切换。
 - 邮箱注册：昵称 ≤40、邮箱合法且 ≤254、密码 8–128，并须再确认一次密码。注册成功后直接登录。重复邮箱不能注册。
 - 首个注册用户（不分来源）自动成为 `admin`。没有邮箱验证，也没有找回密码。
+- 不同登录方式即使邮箱相同也是不同账号，不会合并。
 - 邮箱登录失败统一返回「电子邮件或密码错误」。仅 `provider=email` 的账号可改密码；改密不校验原密码，也须确认新密码。改密后其他已登录会话仍然有效。
 - 会话 cookie 为 `__Host-sess`，有效期 30 天。登出删除 KV 会话并清除 cookie。
-- OAuth `state` / `provider` 存在 cookie，不写 KV。`redirect_uri` 跟随受信任的请求源。失败时直接返回错误，不回到首页提示。
+- OAuth `state` / `provider` 存在 cookie（有效 10 分钟），不写 KV。`redirect_uri` 跟随受信任的请求源。每次 OAuth 登录都同步昵称、邮箱、头像，成功后跳回 `/`；失败时直接返回错误，不回到首页提示。
 - GitHub 授权与换 token 固定走无后缀 `/api/auth/callback`，兼容已登记的 OAuth App。
 
 # 回报
 
 - 须登录后才能提交。未登录点任一回报入口，看到的是登录提示，不是表单。对象选填，最长 64 字；内容必填，最长 2000 字。
-- 每人每小时最多 5 条，超限返回 429 与 `retry_after`。
+- 每人滚动 1 小时内最多提交 5 条，按创建计数，删除回报不释放配额。超限返回 429 与 `retry_after`，页面提示「回報太頻繁了，請約 N 分鐘後再試。」（按分钟向上取整，最长 60 分钟）。
+- 提交成功后清空表单，提示「已送出，感謝回報。」并附「查看我的回報」。「我的回報」标题带条数；列表为空显示「還沒有回報紀錄。」，载入失败显示「回報紀錄載入失敗。」。
 - 用户可查看自己最近 50 条回报及状态：待處理 / 已確認 / 已修正 / 已拒絕。
 - 用户可删除自己的回报；桌面点「移除」，手机左滑后确认。删除需二次确认。
 - 提交成功后若配置了 `WECOM_WEBHOOK_URL`，异步推送到企业微信群，正文带请求 hostname。
@@ -93,8 +96,9 @@ alwaysApply: true
 
 # 接口一览
 
-- `GET /api/auth/login`、`GET /api/auth/callback`：GitHub 旧路径。
-- `GET /api/auth/login/:provider`、`GET /api/auth/callback/:provider`：`github` 或 `google`。
+- `GET /api/auth/login/:provider`（`github` / `google`）：前端的 OAuth 登录入口。
+- `GET /api/auth/callback`：GitHub 回调（GitHub 固定回到这条）；`GET /api/auth/callback/google`：Google 回调。
+- `GET /api/auth/login`：无后缀的 GitHub 登录入口，前端不使用，留作兼容。`GET /api/auth/callback/github` 有路由，但 GitHub 不会回调到这里。
 - `POST /api/auth/register`、`POST /api/auth/login`、`POST /api/auth/change-password`。
 - `GET /api/auth/providers`、`POST /api/auth/logout`、`GET /api/me`。
 - `POST /api/feedback`、`GET /api/feedback`、`DELETE /api/feedback/:id`。
@@ -102,9 +106,9 @@ alwaysApply: true
 
 # 数据与运维
 
-- D1 表：`users`、`feedback`。邮箱账号 `provider='email'`，`provider_uid` 为小写邮箱。
-- KV 绑定名 `SESSIONS`：会话 `sess:<sid>`，限流 `rl:<prefix>:<小时窗口>`。
+- D1 表：`users`、`feedback`、`feedback_submissions`（每次提交回报记一笔，只供限流计数，删除回报不影响它）。邮箱账号 `provider='email'`，`provider_uid` 为小写邮箱。
+- KV 绑定名 `SESSIONS`：会话 `sess:<sid>`；注册、登录、改密限流用固定小时窗口 `rl:<prefix>:<窗口序号>`，前缀为 `reg:<ip>`、`login:<邮箱>`、`loginip:<ip>`、`chpw:<用户 id>`。回报限流不走 KV，按 `feedback_submissions` 滚动计数。
 - 本地：`npm run db:init` 后 `npm run dev`。密钥放 `.dev.vars`，模板见 `.dev.vars.example`。
 - 推送 `main` 部署生产，推送 `dev` 部署预发；两套环境使用独立 KV 与 D1。
-- 回报脚本默认打远程 D1，`--env preview` 打预发，`--db` 打本地 SQLite。
+- 回报脚本默认打**生产**远程 D1（`harako`），`--env preview` 打预发，`--db` 打本地 SQLite。
 - 禁止提交 `.dev.vars`、`cloudflare-token.txt`、`github-token.txt`、`oauth-secrets.txt`。

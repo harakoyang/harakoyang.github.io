@@ -17,17 +17,19 @@ export async function create(request, env, ctx) {
   // target 指反馈针对的目标，如 "M42" 或 "page:catalogue"，允许为空。
   const target = typeof body.target === "string" ? body.target.slice(0, 64) : null;
 
+  // 限流按 feedback_submissions 計數：每次建立回報都在同一個 batch 裡記一筆，
+  // 刪除回報不動這張表，刪掉的回報照樣佔配額。
   const now = Date.now();
   const recent = await env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM feedback WHERE user_id = ? AND created_at > ?"
+    "SELECT COUNT(*) AS n FROM feedback_submissions WHERE user_id = ? AND created_at > ?"
   )
     .bind(user.id, now - 3600_000)
     .first();
   if (recent.n >= HOURLY_QUOTA) {
-    // 滾動視窗：配額在「視窗內最早一條」滿一小時滑出視窗後恢復。
-    // 倒數第 HOURLY_QUOTA 條（OFFSET 配額-1）就是目前擋門的那條。
+    // 滾動視窗：配額在「視窗內最早一筆」滿一小時滑出視窗後恢復。
+    // 倒數第 HOURLY_QUOTA 筆（OFFSET 配額-1）就是目前擋門的那筆。
     const blocking = await env.DB.prepare(
-      `SELECT created_at FROM feedback WHERE user_id = ?
+      `SELECT created_at FROM feedback_submissions WHERE user_id = ?
        ORDER BY created_at DESC LIMIT 1 OFFSET ?`
     )
       .bind(user.id, HOURLY_QUOTA - 1)
@@ -38,20 +40,22 @@ export async function create(request, env, ctx) {
     throw new HttpError(429, "too many submissions, try later", { retry_after: retryAfter });
   }
 
-  const row = await env.DB.prepare(
-    "INSERT INTO feedback (user_id, target, content, created_at) VALUES (?, ?, ?, ?) RETURNING id"
-  )
-    .bind(user.id, target, content, Date.now())
-    .first();
+  const [inserted] = await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO feedback (user_id, target, content, created_at) VALUES (?, ?, ?, ?) RETURNING id"
+    ).bind(user.id, target, content, now),
+    env.DB.prepare("INSERT INTO feedback_submissions (user_id, created_at) VALUES (?, ?)").bind(user.id, now),
+  ]);
+  const id = inserted.results[0].id;
 
   // 企微群通知放 waitUntil：不拖慢回應，推送失敗只記 log，不影響提交本身。
   // 帶上請求來源 hostname：生產與預發共用同一個群機器人，靠這個區分環境。
   if (ctx && env.WECOM_WEBHOOK_URL) {
     const host = new URL(request.url).hostname;
-    ctx.waitUntil(notifyWecom(env, { id: row.id, login: user.login, target, content, host }));
+    ctx.waitUntil(notifyWecom(env, { id, login: user.login, target, content, host }));
   }
 
-  return json({ id: row.id }, { status: 201 });
+  return json({ id }, { status: 201 });
 }
 
 // 企微群機器人 text 消息上限 2048 bytes，中文佔 3 bytes，內容截斷到 500 字保底。

@@ -36,8 +36,14 @@ def main() -> int:
             user = resolve_user(conn, args.login, args.user_id)
             retry_after = quota_retry_after(conn, user["id"], now)
             if retry_after is not None:
-                print(f"这个用户一小时内已有 {HOURLY_QUOTA} 笔回报，请 {retry_after} 秒后再写", file=sys.stderr)
+                print(f"这个用户一小时内已提交 {HOURLY_QUOTA} 笔回报（已删除的也算），请 {retry_after} 秒后再写", file=sys.stderr)
                 return 1
+            # 与接口共用 feedback_submissions 计数，删除回报不释放配额。远程模式下两条语句分开执行，
+            # 所以先记提交：中途失败最多多占一笔配额，不会出现没计数的回报。
+            conn.execute(
+                "INSERT INTO feedback_submissions (user_id, created_at) VALUES (?, ?)",
+                (user["id"], now),
+            )
             cur = conn.execute(
                 "INSERT INTO feedback (user_id, target, content, created_at) VALUES (?, ?, ?, ?)",
                 (user["id"], target, content, now),
@@ -65,14 +71,14 @@ def parse_args() -> argparse.Namespace:
 
 def quota_retry_after(conn, user_id: str, now: int) -> int | None:
     recent = conn.execute(
-        "SELECT COUNT(*) AS n FROM feedback WHERE user_id = ? AND created_at > ?",
+        "SELECT COUNT(*) AS n FROM feedback_submissions WHERE user_id = ? AND created_at > ?",
         (user_id, now - HOUR_MS),
     ).fetchone()
     if recent["n"] < HOURLY_QUOTA:
         return None
     blocking = conn.execute(
         """
-        SELECT created_at FROM feedback WHERE user_id = ?
+        SELECT created_at FROM feedback_submissions WHERE user_id = ?
         ORDER BY created_at DESC LIMIT 1 OFFSET ?
         """,
         (user_id, HOURLY_QUOTA - 1),
