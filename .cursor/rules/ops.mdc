@@ -23,7 +23,7 @@ alwaysApply: true
 
 # 密钥与脚本
 
-- 禁止提交 `.dev.vars`、`cloudflare-token.txt`、`github-token.txt`、`oauth-secrets.txt`。本地密钥写 `.dev.vars`；回报脚本令牌写 `cloudflare-token.txt`；合 main 用的 GitHub fine-grained PAT 写在 `github-token.txt`（首个非注释行）。
+- 禁止提交 `.dev.vars`、`cloudflare-token.txt`、`github-token.txt`、`oauth-secrets.txt`。本地密钥写 `.dev.vars`；回报脚本令牌写 `cloudflare-token.txt`。
 - `scripts/localdb.py` 是回报脚本共用的库访问层。`feedback_list.py`、`feedback_add.py`、`feedback_status.py`、`feedback_delete.py` 默认访问**生产**远程 D1（`harako`）。
 - `--env preview` 使用预发库；`--db <sqlite>` 使用本地文件，本地库在 `.wrangler/state/v3/d1/miniflare-D1DatabaseObject/` 下。
 - `feedback_list.py [--status S] [--login 用户 | --user-id ID] [--json]`：不带 `--status` 时列出全部状态；按用户过滤最多 50 条，否则最多 200 条。
@@ -36,7 +36,7 @@ alwaysApply: true
 - 本地只保留 `dev` 分支；所有提交、推送只针对 `dev`，**不允许直推 `main`**（`git push origin dev:main` 同样禁止）。
 - 每次推送前检查这次改动、规则文档有没有留下旧逻辑，有就先改掉并停下给我确认，规则文档必须全文确认。
 - `origin` 用 SSH 地址 `git@github.com:harakoyang/harakoyang.github.io.git`；提交后 `git push origin dev`。
-- 合 main 用 `github-token.txt` 里的 fine-grained PAT 走 GitHub REST API：建 `dev → main` 的 PR 并在 GitHub 上合并（token 取首个非注释行，不回显；repo 从 remote 推导）。
+- 合 main 用存储的 git 凭据走 GitHub REST API：建 `dev → main` 的 PR 并在 GitHub 上合并（`git credential fill` 取 PAT 不回显，repo 从 remote 推导）。请求含中文时，先用脚本把 JSON 写成 UTF-8 文件，再用 `curl -H "Content-Type: application/json; charset=utf-8" --data-binary @文件` 发送。
 - **禁止本地合并**：不在本地执行 `git merge` / `git rebase` 后再推送，所有合并都在 GitHub 完成；上述任何一步卡住就立即停下告知用户，不做任何别的尝试（不换途径、不强推、不本地合并）。
 - 多会话同时修改时，任何会话发起的推送都应把工作区全部改动一并提交推送（先看 `git status`）。
 - 开发过程中生成的临时文件（脚本、草稿、调试输出、IDE 分享打包等），在该需求确认无误并推送 dev 时一并删掉，不为此改 .gitignore。
@@ -44,9 +44,7 @@ alwaysApply: true
 
 ## 环境（Windows / PowerShell 5.1）
 
-- 本节只针对 PowerShell 5.1 终端；Claude Code 的 Bash 工具是 Git Bash，可以用 `&&` 和 heredoc。
-- 读 PAT：`$token = (Get-Content github-token.txt -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^#' } | Select-Object -First 1)`，以 `Authorization: Bearer $token` 认证 GitHub API；不要把 token 打到输出里。
-- 用 Invoke-RestMethod / Invoke-WebRequest 发送含中文的 body 时，必须先转为 UTF-8 字节流：`[Text.Encoding]::UTF8.GetBytes($json)`，并设 ContentType 为 `application/json; charset=utf-8`；直接传字符串会按 Latin-1 编码导致中文变成 `?`。
+- `git credential fill` 的输出在 PowerShell 里可能是单个多行字符串：必须先按换行拆分（`-split`，处理 CRLF）再取 `password=` / `username=` 行；直接对结果取 `[0]` 只会拿到一个字符，会误判 token 失效（API 返回 401）。取 PAT 后以 `Authorization: Bearer <token>` 认证 GitHub API。
 - PowerShell 5.1 不支持 `&&` 和 bash heredoc（`<<'EOF'`）；链式命令用 `;`/`if ($?)`，多行文本用 here-string `@" ... "@`。
 
 # 代码审查规范
