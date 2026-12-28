@@ -34,7 +34,7 @@ alwaysApply: true
 
 - 没有用户明确指令，不做任何 `git commit` / `git push`，也不执行会影响线上的命令（远程 D1 迁移、`wrangler pages deploy` / `npm run deploy`、改 Pages secret、回报脚本不带 `--db` 时的写入 / 改状态 / 删除等）；改完文件停在工作区等验证。本地 `npm run db:init` 与 `npm run dev` 只影响本地，可以正常跑。
 - 本地只保留 `dev` 分支；所有提交、推送只针对 `dev`，**不允许直推 `main`**（`git push origin dev:main` 同样禁止）。
-- 每次推送前检查这次改动、规则文档有没有留下旧逻辑，有就先改掉并停下给我确认，规则文档必须全文确认。
+- 每次推送前**必须**检查规则文档全文！按照代码审查规范，验证这次改动有没有旧逻辑残留、旧逻辑兼容，有就先改掉并停下给我确认。
 - `origin` 用 SSH 地址 `git@github.com:harakoyang/harakoyang.github.io.git`；提交后 `git push origin dev`。
 - 合 main 用存储的 git 凭据走 GitHub REST API：建 `dev → main` 的 PR 并在 GitHub 上合并（`git credential fill` 取 PAT 不回显，repo 从 remote 推导）。请求含中文时，先用脚本把 JSON 写成 UTF-8 文件，再用 `curl -H "Content-Type: application/json; charset=utf-8" --data-binary @文件` 发送。
 - **禁止本地合并**：不在本地执行 `git merge` / `git rebase` 后再推送，所有合并都在 GitHub 完成；上述任何一步卡住就立即停下告知用户，不做任何别的尝试（不换途径、不强推、不本地合并）。
