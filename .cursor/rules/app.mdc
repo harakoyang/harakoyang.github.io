@@ -22,7 +22,8 @@ alwaysApply: false
 - 满版弹窗 z-index：`#lightbox` 200、`#fb-modal` 210、`#fb-del-modal` 215、`#auth-modal` 220。
 - 新增满版弹窗时，z-index 落在 200–220，并同步 `syncBodyLock` 与 `public/index.html` 顶部层级表。
 - 满版弹窗打开时用 `position:fixed` 锁背景滚动；小型下拉不锁。
-- 账号下拉在 `.hero` 内，受 `overflow:hidden` 裁切；邮箱登录/注册/改密必须走 `#auth-modal`。
+- 账号下拉在 `.hero` 内，受 `overflow:hidden` 裁切；邮箱登录/注册/改密/忘记密码必须走 `#auth-modal`。
+- 忘记密码在 `#auth-modal` 内分两步：邮箱步骤（`check`）→ 确认步骤（`send`），确认成功后切回登录模式并显示已寄出提示。`/?reset_token=` 在 `loadAccount` 前先调 `confirm`，成功后直接反映为已登录，失败则打开登录弹窗提示。
 
 # 筛选与渲染
 
@@ -60,10 +61,14 @@ alwaysApply: false
 - OAuth `redirect_uri` 只信任 `SITE_URL` 主机、`*.pages.dev`、`localhost`、`127.0.0.1`。
 - GitHub 请求必须带 `User-Agent: harako-site`。
 - 密码用 PBKDF2-SHA256，100000 次迭代，格式 `pbkdf2$<iter>$<salt>$<hash>`，校验用恒定时间比较。
-- 注册限流：每 IP 每小时 10 次。登录：每邮箱 10 次、每 IP 30 次。改密：每用户 10 次。
+- 注册限流：每 IP 每小时 10 次。登录：每邮箱 10 次、每 IP 30 次。改密：每用户 10 次。重设请求：每 IP 10 次（`check` 与 `send` 共用），每邮箱 3 次（按成功寄出计）。
 - 登录失败不区分邮箱不存在与密码错误。重复邮箱注册回 409。
+- 忘记密码先用 `check` 校验邮箱格式与是否注册（未注册回 404 `email not registered`），再用 `send` 生成初始随机密码与一次性令牌。令牌 30 分钟有效，存 KV `reset:<token>` = `{ uid, hash }`，`reset_of:<uid>` 指向最新令牌；新信寄出成功才删除旧令牌，寄送失败时新令牌作废、旧令牌保留。
+- `confirm` 用令牌更新密码、删除令牌与指针、清 `login:<邮箱>` 限流并写入会话 cookie；令牌无效或过期回 400 `invalid or expired reset link`。重设只更新密码，不删除该用户的其他会话。
+- 寄信走 `src/mail.js` 的 Resend（`RESEND_API_KEY`、`MAIL_FROM`）；未配置或寄送失败回 502 `email send failed, try later`。重设链接由 `trustedOrigin` 拼成 `<站点>/?reset_token=<token>`。
 - 注册成功后写入会话 cookie。改密只更新密码，不删除该用户的其他会话。
 - OAuth 校验失败抛 `HttpError`，直接把错误回给浏览器，不重定向回首页。
+- 注册、登录成功时推企业微信通知，类型区分新注册与登录（OAuth 首次建号算注册），正文带用户、方式、邮箱。重设链接自动登入也按登录推送。
 
 # 回报与数据
 
@@ -71,7 +76,7 @@ alwaysApply: false
 - 删除自己的回报时，「不存在」与「不是本人」都回 404。
 - 用户列表最多 50 条；管理员列表最多 200 条，默认 `status=new`。
 - 合法状态只有 `new`、`triaged`、`done`、`wontfix`。
-- 企业微信通知放 `ctx.waitUntil`；失败只记日志。正文截到 500 字，并带 hostname。
+- 企业微信通知走 `src/wecom.js`，放 `ctx.waitUntil`；失败只记日志。所有通知标题行带请求 hostname；回报正文截到 500 字。
 - 新迁移只追加 `migrations/000N_*.sql`。D1 迁移不可回滚，加字段前先确认线上依赖。
 - 保留 `idx_feedback_review`、`idx_feedback_user` 与 `idx_feedback_submissions_user`，避免免费额度被全表扫描吃掉。
 - `users` 唯一约束是 `(provider, provider_uid)`。GitHub 邮箱允许为空。

@@ -1,4 +1,6 @@
 import { HttpError, json, readCookie, cookieHeader, clearCookieHeader } from "./http.js";
+import { notifyWecom } from "./wecom.js";
+import { sendEmail } from "./mail.js";
 
 const SESSION_TTL = 60 * 60 * 24 * 30;
 const STATE_TTL = 60 * 10;
@@ -91,11 +93,20 @@ export function login(request, env, provider = "github", opts = {}) {
   return new Response(null, { status: 302, headers });
 }
 
+// 注册与登录通知：用户、方式、邮箱；hostname 由 notifyWecom 加到标题行。
+function notifyAuth(env, ctx, request, title, { login, provider, email }) {
+  notifyWecom(env, ctx, request, title, [
+    `用户：${login}`,
+    `方式：${provider}`,
+    `邮箱：${email || "-"}`,
+  ]);
+}
+
 // ---------------------------------------------------------------------------
 // Callback —— 校验 state + provider cookie，换 token，写 session
 // ---------------------------------------------------------------------------
 
-export async function callback(request, env, url, provider = "github") {
+export async function callback(request, env, url, provider = "github", ctx) {
   const cfg = PROVIDERS[provider];
   if (!cfg) throw new HttpError(400, "unknown provider");
 
@@ -113,8 +124,9 @@ export async function callback(request, env, url, provider = "github") {
   }
 
   const profile = await cfg.fetchProfile(code, request, env);
-  const userId = await upsertUser(env, profile);
+  const { id: userId, created } = await upsertUser(env, profile);
   const sid = await issueSession(env, userId);
+  notifyAuth(env, ctx, request, created ? "新注册" : "用户登录", profile);
 
   const headers = new Headers({ location: "/" });
   headers.append("set-cookie", clearCookieHeader("oauth_state"));
@@ -232,7 +244,7 @@ async function upsertUser(env, profile) {
     await env.DB.prepare("UPDATE users SET login = ?, email = ?, avatar_url = ? WHERE id = ?")
       .bind(profile.login, profile.email, profile.avatarUrl, existing.id)
       .run();
-    return existing.id;
+    return { id: existing.id, created: false };
   }
 
   const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first();
@@ -252,7 +264,7 @@ async function upsertUser(env, profile) {
       Date.now()
     )
     .run();
-  return id;
+  return { id, created: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -370,12 +382,16 @@ async function rlGuard(env, prefix, limit) {
   await rlBump(env, prefix);
 }
 
+async function rlClear(env, prefix) {
+  await env.SESSIONS.delete(`rl:${prefix}:${rlBucket()}`);
+}
+
 // 本地 wrangler pages dev 没有 cf-connecting-ip，全部归到同一个桶即可。
 function clientIp(request) {
   return request.headers.get("cf-connecting-ip") || "local";
 }
 
-export async function register(request, env) {
+export async function register(request, env, ctx) {
   const { login, email, password } = await readCredentials(request);
 
   if (!login) throw new HttpError(400, "login is required");
@@ -413,10 +429,11 @@ export async function register(request, env) {
 
   const user = await userById(env, id);
   const sid = await issueSession(env, id);
+  notifyAuth(env, ctx, request, "新注册", { login: user.login, provider: "email", email });
   return json({ user }, { headers: { "set-cookie": cookieHeader("sess", sid, SESSION_TTL) } });
 }
 
-export async function passwordLogin(request, env) {
+export async function passwordLogin(request, env, ctx) {
   const { email, password } = await readCredentials(request);
 
   // 双维度：per-email 挡单账号爆破，per-IP 挡同一个密码喷多个账号。
@@ -437,6 +454,139 @@ export async function passwordLogin(request, env) {
 
   const user = await userById(env, row.id);
   const sid = await issueSession(env, row.id);
+  notifyAuth(env, ctx, request, "用户登录", { login: user.login, provider: "email", email: user.email });
+  return json({ user }, { headers: { "set-cookie": cookieHeader("sess", sid, SESSION_TTL) } });
+}
+
+// ---------------------------------------------------------------------------
+// 忘記密碼：先寄出初始隨機密碼與一次性連結（存 KV，30 分鐘有效）。
+// 使用者點擊連結前舊密碼仍然有效；點擊後密碼改成信中初始密碼並直接登入。
+// ---------------------------------------------------------------------------
+
+const RESET_TTL = 60 * 30;
+// 避開 0/O、1/l/I 這類容易看錯的字元，從信件照抄時少踩坑。
+const RESET_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+function generateResetPassword() {
+  const out = [];
+  while (out.length < 10) {
+    const b = crypto.getRandomValues(new Uint8Array(1))[0];
+    // 54 * 4 = 216，拒絕 >= 216 的位元組，避免取模分佈不均。
+    if (b < 216) out.push(RESET_ALPHABET[b % RESET_ALPHABET.length]);
+  }
+  return out.join("");
+}
+
+function generateResetToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return bufToB64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function readResetEmail(request) {
+  const body = await request.json().catch(() => null);
+  if (!body) throw new HttpError(400, "expected json body");
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  if (email.length > EMAIL_MAX || !EMAIL_RE.test(email)) {
+    throw new HttpError(400, "invalid email");
+  }
+  return email;
+}
+
+function emailUserByAddress(env, email) {
+  return env.DB.prepare(
+    "SELECT id FROM users WHERE provider = 'email' AND provider_uid = ?"
+  )
+    .bind(email)
+    .first();
+}
+
+// 前端第一步行輸入信箱：明確告知是否註冊過，再做二次確認。
+export async function resetCheck(request, env) {
+  const email = await readResetEmail(request);
+  await rlGuard(env, `resetip:${clientIp(request)}`, 10);
+
+  const row = await emailUserByAddress(env, email);
+  if (!row) throw new HttpError(404, "email not registered");
+  return json({ ok: true });
+}
+
+export async function resetSend(request, env) {
+  const email = await readResetEmail(request);
+  await rlGuard(env, `resetip:${clientIp(request)}`, 10);
+  await rlCheck(env, `reset:${email}`, 3);
+
+  const row = await emailUserByAddress(env, email);
+  if (!row) throw new HttpError(404, "email not registered");
+
+  const token = generateResetToken();
+  const initialPassword = generateResetPassword();
+  const hash = await hashPassword(initialPassword);
+
+  // 新信寄出成功後才讓舊連結失效；寄送失敗時舊連結仍可使用。
+  const previous = await env.SESSIONS.get(`reset_of:${row.id}`);
+  await env.SESSIONS.put(`reset:${token}`, JSON.stringify({ uid: row.id, hash }), {
+    expirationTtl: RESET_TTL,
+  });
+  await env.SESSIONS.put(`reset_of:${row.id}`, token, { expirationTtl: RESET_TTL });
+
+  const link = `${trustedOrigin(request, env)}/?reset_token=${encodeURIComponent(token)}`;
+  const ok = await sendEmail(env, {
+    to: email,
+    subject: "密碼重設 — 天体観測「Tentai Kansoku」Catalogue",
+    text:
+      `你申請了重設密碼。\n\n` +
+      `初始密碼：${initialPassword}\n\n` +
+      `請點擊以下連結完成重設並登入（30 分鐘內有效，只能使用一次）：\n${link}\n\n` +
+      "點擊連結後，帳號密碼會變更為上面的初始密碼並自動登入；" +
+      "之後可在站上的「修改密碼」改成自己記得的密碼。\n" +
+      "如果這不是你本人的操作，忽略此信即可。",
+    html:
+      `<p>你申請了重設密碼。</p>` +
+      `<p>初始密碼：</p>` +
+      `<p style="font-size:20px;font-weight:bold;letter-spacing:2px;">${initialPassword}</p>` +
+      `<p><a href="${link}">完成重設並登入</a>（30 分鐘內有效，只能使用一次）</p>` +
+      `<p>點擊連結後，帳號密碼會變更為上面的初始密碼並自動登入；` +
+      `之後可在站上的「修改密碼」改成自己記得的密碼。</p>` +
+      `<p style="color:#888;">如果這不是你本人的操作，忽略此信即可。</p>`,
+  });
+
+  if (!ok) {
+    await env.SESSIONS.delete(`reset:${token}`);
+    if (previous) {
+      await env.SESSIONS.put(`reset_of:${row.id}`, previous, { expirationTtl: RESET_TTL });
+    } else {
+      await env.SESSIONS.delete(`reset_of:${row.id}`);
+    }
+    throw new HttpError(502, "email send failed, try later");
+  }
+
+  if (previous) await env.SESSIONS.delete(`reset:${previous}`);
+  await rlBump(env, `reset:${email}`);
+  return json({ ok: true });
+}
+
+export async function resetConfirm(request, env, ctx) {
+  const body = await request.json().catch(() => null);
+  if (!body) throw new HttpError(400, "expected json body");
+  const token = typeof body.token === "string" ? body.token : "";
+  if (!token || token.length > 128) throw new HttpError(400, "invalid or expired reset link");
+
+  const record = await env.SESSIONS.get(`reset:${token}`, "json");
+  if (!record) throw new HttpError(400, "invalid or expired reset link");
+
+  await env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?")
+    .bind(record.hash, record.uid)
+    .run();
+  await env.SESSIONS.delete(`reset:${token}`);
+  const ptr = await env.SESSIONS.get(`reset_of:${record.uid}`);
+  if (ptr === token) await env.SESSIONS.delete(`reset_of:${record.uid}`);
+
+  const user = await userById(env, record.uid);
+  if (!user) throw new HttpError(400, "invalid or expired reset link");
+
+  await rlClear(env, `login:${user.email}`);
+  const sid = await issueSession(env, user.id);
+  notifyAuth(env, ctx, request, "用户登录", { login: user.login, provider: "email", email: user.email });
   return json({ user }, { headers: { "set-cookie": cookieHeader("sess", sid, SESSION_TTL) } });
 }
 
