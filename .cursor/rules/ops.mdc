@@ -16,14 +16,14 @@ alwaysApply: true
 - 本地先 `npm run db:init`，再 `npm run dev`。
 - 远程迁移：生产 `npm run db:migrate`，预发 `npm run db:migrate:preview`。
 - GitHub Actions 在 push `main`/`dev` 时先迁移再 `wrangler pages deploy`。
-- Pages secrets 需分别写入 production 与 preview：`GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`WECOM_WEBHOOK_URL`、`RESEND_API_KEY`、`MAIL_FROM`。`RESEND_API_KEY` 与 `MAIL_FROM` 供忘记密码寄信，未配置时寄送接口回 502。
+- Pages secrets 需分别写入 production 与 preview：`GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`WECOM_WEBHOOK_URL`、`SMTP_USER`、`SMTP_PASS`。`SMTP_USER` 与 `SMTP_PASS` 是 QQ 邮箱账号与 16 位授权码，供忘记密码寄信，未配置时寄送接口回 502。
 - 生产与预发可以共用同一个企业微信群；通知正文里的 hostname 用来区分环境。
 - Actions 需要 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。
 - OAuth 回调登记：GitHub OAuth App 填 `<站点>/api/auth/callback`，Google 填 `<站点>/api/auth/callback/google`；生产与预发各用一套 OAuth 凭据。GitHub OAuth App 只能填一个回调地址，生产站只有登记的那个主机能用 GitHub 登录。
 
 # 密钥与脚本
 
-- 禁止提交 `.dev.vars`、`cloudflare-token.txt`、`github-token.txt`、`oauth-secrets.txt`。本地密钥写 `.dev.vars`；回报脚本令牌写 `cloudflare-token.txt`。
+- 禁止提交 `.dev.vars`、`cloudflare-token.txt`、`github-token.txt`、`oauth-secrets.txt`、`QQ邮箱 SMTP_IMAP 授权码.txt`。本地密钥写 `.dev.vars`；回报脚本令牌写 `cloudflare-token.txt`。
 - `scripts/localdb.py` 是回报脚本共用的库访问层。`feedback_list.py`、`feedback_add.py`、`feedback_status.py`、`feedback_delete.py` 默认访问**生产**远程 D1（`harako`）。
 - `--env preview` 使用预发库；`--db <sqlite>` 使用本地文件，本地库在 `.wrangler/state/v3/d1/miniflare-D1DatabaseObject/` 下。
 - `feedback_list.py [--status S] [--login 用户 | --user-id ID] [--json]`：不带 `--status` 时列出全部状态；按用户过滤最多 50 条，否则最多 200 条。
