@@ -33,20 +33,25 @@ async function route(request, env, url, ctx) {
 
   // Legacy bare path 保持指向 github，兼容现有 OAuth App 注册的无后缀 callback URL
   if (method === "GET" && path === "/api/auth/login") return auth.login(request, env, "github", { legacy: true });
-  if (method === "GET" && path === "/api/auth/callback") return auth.callback(request, env, url, "github");
+  if (method === "GET" && path === "/api/auth/callback") return auth.callback(request, env, url, "github", ctx);
 
   // Provider-specific 路径：白名单正则避免路径穿越
   const loginMatch = path.match(/^\/api\/auth\/login\/(github|google)$/);
   if (method === "GET" && loginMatch) return auth.login(request, env, loginMatch[1]);
 
   const callbackMatch = path.match(/^\/api\/auth\/callback\/(github|google)$/);
-  if (method === "GET" && callbackMatch) return auth.callback(request, env, url, callbackMatch[1]);
+  if (method === "GET" && callbackMatch) return auth.callback(request, env, url, callbackMatch[1], ctx);
 
   // 站內信箱註冊/登入：GET /api/auth/login 仍是 GitHub legacy 跳轉，
   // 這兩條只收 POST，方法不同互不衝突。
-  if (method === "POST" && path === "/api/auth/register") return auth.register(request, env);
-  if (method === "POST" && path === "/api/auth/login") return auth.passwordLogin(request, env);
+  if (method === "POST" && path === "/api/auth/register") return auth.register(request, env, ctx);
+  if (method === "POST" && path === "/api/auth/login") return auth.passwordLogin(request, env, ctx);
   if (method === "POST" && path === "/api/auth/change-password") return auth.changePassword(request, env);
+  if (method === "POST" && path === "/api/auth/reset-password/check") return auth.resetCheck(request, env);
+  if (method === "POST" && path === "/api/auth/reset-password/send") return auth.resetSend(request, env);
+  if (method === "POST" && path === "/api/auth/reset-password/confirm") {
+    return auth.resetConfirm(request, env, ctx);
+  }
 
   // 前端拉取已配置的 provider 列表，按需显示登录按钮
   if (method === "GET" && path === "/api/auth/providers") return auth.providers(request, env);

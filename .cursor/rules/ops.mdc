@@ -16,7 +16,7 @@ alwaysApply: true
 - 本地先 `npm run db:init`，再 `npm run dev`。
 - 远程迁移：生产 `npm run db:migrate`，预发 `npm run db:migrate:preview`。
 - GitHub Actions 在 push `main`/`dev` 时先迁移再 `wrangler pages deploy`。
-- Pages secrets 需分别写入 production 与 preview：`GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`WECOM_WEBHOOK_URL`。
+- Pages secrets 需分别写入 production 与 preview：`GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`、`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`WECOM_WEBHOOK_URL`、`RESEND_API_KEY`、`MAIL_FROM`。`RESEND_API_KEY` 与 `MAIL_FROM` 供忘记密码寄信，未配置时寄送接口回 502。
 - 生产与预发可以共用同一个企业微信群；通知正文里的 hostname 用来区分环境。
 - Actions 需要 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`。
 - OAuth 回调登记：GitHub OAuth App 填 `<站点>/api/auth/callback`，Google 填 `<站点>/api/auth/callback/google`；生产与预发各用一套 OAuth 凭据。GitHub OAuth App 只能填一个回调地址，生产站只有登记的那个主机能用 GitHub 登录。

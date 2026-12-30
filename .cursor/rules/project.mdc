@@ -77,12 +77,15 @@ alwaysApply: true
 - 登录方式按 `/api/auth/providers` 显示：已配置的 GitHub、Google，以及始终可用的站内邮箱。
 - GitHub / Google 走整页 OAuth；邮箱走站内弹窗，可在登录与注册间切换。
 - 邮箱注册：昵称 ≤40、邮箱合法且 ≤254、密码 8–128，并须再确认一次密码。注册成功后直接登录。重复邮箱不能注册。
-- 首个注册用户（不分来源）自动成为 `admin`。没有邮箱验证，也没有找回密码。
+- 首个注册用户（不分来源）自动成为 `admin`。没有邮箱验证。
 - 不同登录方式即使邮箱相同也是不同账号，不会合并。
 - 邮箱登录失败统一返回「电子邮件或密码错误」。仅 `provider=email` 的账号可改密码；改密不校验原密码，也须确认新密码。改密后其他已登录会话仍然有效。
+- 登录弹窗提供「忘記密碼？」：输入邮箱后先校验该邮箱是否注册（未注册直接提示），通过后让用户二次确认是否将初始随机密码寄到该邮箱。确认后生成 10 位初始随机密码与一次性链接（30 分钟有效），经 Resend 寄出；重新寄送成功后旧链接失效。
+- 点击邮件里的链接（`/?reset_token=...`）会以令牌把该账号密码改为信中的初始密码并直接登录；链接只能使用一次，点击前旧密码仍然有效。链接无效或过期时回到登录弹窗提示重新申请。重设不会使其他已登录会话失效。
 - 会话 cookie 为 `__Host-sess`，有效期 30 天。登出删除 KV 会话并清除 cookie。
 - OAuth `state` / `provider` 存在 cookie（有效 10 分钟），不写 KV。`redirect_uri` 跟随受信任的请求源。每次 OAuth 登录都同步昵称、邮箱、头像，成功后跳回 `/`；失败时直接返回错误，不回到首页提示。
 - GitHub 授权与换 token 固定走无后缀 `/api/auth/callback`，兼容已登记的 OAuth App。
+- 注册、登录成功时若配置了 `WECOM_WEBHOOK_URL`，异步推送到企业微信群，正文带请求 hostname、用户、方式、邮箱；OAuth 首次建号按注册推送，再次登录按登录推送，重设链接自动登录按登录推送。
 
 # 回报
 
@@ -100,6 +103,7 @@ alwaysApply: true
 - `GET /api/auth/callback`：GitHub 回调（GitHub 固定回到这条）；`GET /api/auth/callback/google`：Google 回调。
 - `GET /api/auth/login`：无后缀的 GitHub 登录入口，前端不使用，留作兼容。`GET /api/auth/callback/github` 有路由，但 GitHub 不会回调到这里。
 - `POST /api/auth/register`、`POST /api/auth/login`、`POST /api/auth/change-password`。
+- `POST /api/auth/reset-password/check`、`POST /api/auth/reset-password/send`、`POST /api/auth/reset-password/confirm`。
 - `GET /api/auth/providers`、`POST /api/auth/logout`、`GET /api/me`。
 - `POST /api/feedback`、`GET /api/feedback`、`DELETE /api/feedback/:id`。
 - `GET /api/admin/feedback?status=`、`PATCH /api/admin/feedback/:id`。
@@ -107,7 +111,7 @@ alwaysApply: true
 # 数据与运维
 
 - D1 表：`users`、`feedback`、`feedback_submissions`（每次提交回报记一笔，只供限流计数，删除回报不影响它）。邮箱账号 `provider='email'`，`provider_uid` 为小写邮箱。
-- KV 绑定名 `SESSIONS`：会话 `sess:<sid>`；注册、登录、改密限流用固定小时窗口 `rl:<prefix>:<窗口序号>`，前缀为 `reg:<ip>`、`login:<邮箱>`、`loginip:<ip>`、`chpw:<用户 id>`。回报限流不走 KV，按 `feedback_submissions` 滚动计数。
+- KV 绑定名 `SESSIONS`：会话 `sess:<sid>`；密码重设令牌 `reset:<token>`（存用户 id 与初始密码哈希）与 `reset_of:<用户 id>`（该用户最新令牌）；注册、登录、改密、重设限流用固定小时窗口 `rl:<prefix>:<窗口序号>`，前缀为 `reg:<ip>`、`login:<邮箱>`、`loginip:<ip>`、`chpw:<用户 id>`、`resetip:<ip>`、`reset:<邮箱>`。回报限流不走 KV，按 `feedback_submissions` 滚动计数。
 - 本地：`npm run db:init` 后 `npm run dev`。密钥放 `.dev.vars`，模板见 `.dev.vars.example`。
 - 推送 `main` 部署生产，推送 `dev` 部署预发；两套环境使用独立 KV 与 D1。
 - 回报脚本默认打**生产**远程 D1（`harako`），`--env preview` 打预发，`--db` 打本地 SQLite。

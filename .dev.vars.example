@@ -7,7 +7,12 @@ GITHUB_CLIENT_SECRET=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 
-# 企微群機器人 webhook，新回報推送用。留空則靜默跳過通知。
+# 忘記密碼寄信走 Resend：API key 與已驗證的寄件地址（如 noreply@example.com）。
+# 留空時寄送接口回 502。
+RESEND_API_KEY=
+MAIL_FROM=
+
+# 企微群機器人 webhook，新回報、註冊、登入推送用。留空則靜默跳過通知。
 # 生產與預發共用同一個群，消息裡會帶來源 hostname 區分環境。
 WECOM_WEBHOOK_URL=
 
