@@ -3,6 +3,7 @@
   "name": "harako-site",
   "pages_build_output_dir": "./public",
   "compatibility_date": "2026-09-22",
+  "compatibility_flags": ["nodejs_compat"],
 
   // Cloudflare Pages 项目：静态文件由 Pages 直接从 public/ 发出；/api/* 走 functions/。
   // 生产入口是 https://harako-site.pages.dev ，*.pages.dev 在国内可以打开。

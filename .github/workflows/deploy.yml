@@ -6,11 +6,11 @@
 #   CLOUDFLARE_API_TOKEN  — Account.Cloudflare Pages:Edit，外加 D1:Edit 与 Workers KV Storage:Edit
 #   CLOUDFLARE_ACCOUNT_ID — Cloudflare 控制台右侧 / Workers & Pages 概览可见
 #
-# OAuth、企微 webhook 与忘记密码寄信的 Resend 凭据都是 Pages secret，不在这个流程里。
+# OAuth、企微 webhook 与忘记密码寄信的 QQ 邮箱 SMTP 凭据都是 Pages secret，不在这个流程里。
 # 生产和预发各写一次：
 #   npx wrangler pages secret put GITHUB_CLIENT_ID --project-name harako-site
 #   npx wrangler pages secret put GITHUB_CLIENT_ID --project-name harako-site --env preview
-# 同样处理 GITHUB_CLIENT_SECRET、GOOGLE_CLIENT_ID、GOOGLE_CLIENT_SECRET、WECOM_WEBHOOK_URL、RESEND_API_KEY、MAIL_FROM。
+# 同样处理 GITHUB_CLIENT_SECRET、GOOGLE_CLIENT_ID、GOOGLE_CLIENT_SECRET、WECOM_WEBHOOK_URL、SMTP_USER、SMTP_PASS。
 name: Deploy
 
 on:

@@ -1,29 +1,31 @@
-// 寄信一律走 Resend。未設定 RESEND_API_KEY 或 MAIL_FROM，或寄送失敗時回 false，
-// 由呼叫端回 502。
+// 寄信走 QQ 邮箱 SMTP（worker-mailer + Cloudflare TCP sockets）。
+// 未設定 SMTP_USER 或 SMTP_PASS，或寄送失敗時回 false，呼叫端據此中止並回 502。
+import { LogLevel, WorkerMailer } from "worker-mailer";
 
 export async function sendEmail(env, { to, subject, text, html }) {
-  if (!env.RESEND_API_KEY || !env.MAIL_FROM) return false;
-
-  const body = { from: env.MAIL_FROM, to, subject };
-  if (text) body.text = text;
-  if (html) body.html = html;
+  if (!env.SMTP_USER || !env.SMTP_PASS) return false;
 
   try {
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${env.RESEND_API_KEY}`,
-        "content-type": "application/json",
+    await WorkerMailer.send(
+      {
+        host: "smtp.qq.com",
+        port: 465,
+        secure: true,
+        credentials: { username: env.SMTP_USER, password: env.SMTP_PASS },
+        authType: ["plain", "login"],
+        logLevel: LogLevel.WARN,
       },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      console.error(`resend failed: ${res.status} ${await res.text()}`);
-      return false;
-    }
+      {
+        from: env.SMTP_USER,
+        to,
+        subject,
+        text,
+        html,
+      }
+    );
     return true;
   } catch (err) {
-    console.error(`resend failed: ${err}`);
+    console.error(`smtp send failed: ${err}`);
     return false;
   }
 }

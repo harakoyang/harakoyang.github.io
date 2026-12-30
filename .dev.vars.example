@@ -7,10 +7,10 @@ GITHUB_CLIENT_SECRET=
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 
-# 忘記密碼寄信走 Resend：API key 與已驗證的寄件地址（如 noreply@example.com）。
+# 忘記密碼寄信走 QQ 郵箱 SMTP：賬號與 16 位授權碼（不是 QQ 密碼，需在 QQ 郵箱設置裡開啟 SMTP 服務後生成）。
 # 留空時寄送接口回 502。
-RESEND_API_KEY=
-MAIL_FROM=
+SMTP_USER=
+SMTP_PASS=
 
 # 企微群機器人 webhook，新回報、註冊、登入推送用。留空則靜默跳過通知。
 # 生產與預發共用同一個群，消息裡會帶來源 hostname 區分環境。

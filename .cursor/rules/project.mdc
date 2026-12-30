@@ -80,7 +80,7 @@ alwaysApply: true
 - 首个注册用户（不分来源）自动成为 `admin`。没有邮箱验证。
 - 不同登录方式即使邮箱相同也是不同账号，不会合并。
 - 邮箱登录失败统一返回「电子邮件或密码错误」。仅 `provider=email` 的账号可改密码；改密不校验原密码，也须确认新密码。改密后其他已登录会话仍然有效。
-- 登录弹窗提供「忘記密碼？」：输入邮箱后先校验该邮箱是否注册（未注册直接提示），通过后让用户二次确认是否将初始随机密码寄到该邮箱。确认后生成 10 位初始随机密码与一次性链接（30 分钟有效），经 Resend 寄出；重新寄送成功后旧链接失效。
+- 登录弹窗提供「忘記密碼？」：输入邮箱后先校验该邮箱是否注册（未注册直接提示），通过后让用户二次确认是否将初始随机密码寄到该邮箱。确认后生成 10 位初始随机密码与一次性链接（30 分钟有效），经 QQ 邮箱 SMTP 寄出；重新寄送成功后旧链接失效。
 - 点击邮件里的链接（`/?reset_token=...`）会以令牌把该账号密码改为信中的初始密码并直接登录；链接只能使用一次，点击前旧密码仍然有效。链接无效或过期时回到登录弹窗提示重新申请。重设不会使其他已登录会话失效。
 - 会话 cookie 为 `__Host-sess`，有效期 30 天。登出删除 KV 会话并清除 cookie。
 - OAuth `state` / `provider` 存在 cookie（有效 10 分钟），不写 KV。`redirect_uri` 跟随受信任的请求源。每次 OAuth 登录都同步昵称、邮箱、头像，成功后跳回 `/`；失败时直接返回错误，不回到首页提示。
@@ -115,4 +115,4 @@ alwaysApply: true
 - 本地：`npm run db:init` 后 `npm run dev`。密钥放 `.dev.vars`，模板见 `.dev.vars.example`。
 - 推送 `main` 部署生产，推送 `dev` 部署预发；两套环境使用独立 KV 与 D1。
 - 回报脚本默认打**生产**远程 D1（`harako`），`--env preview` 打预发，`--db` 打本地 SQLite。
-- 禁止提交 `.dev.vars`、`cloudflare-token.txt`、`github-token.txt`、`oauth-secrets.txt`。
+- 禁止提交 `.dev.vars`、`cloudflare-token.txt`、`github-token.txt`、`oauth-secrets.txt`、`QQ邮箱 SMTP_IMAP 授权码.txt`。
