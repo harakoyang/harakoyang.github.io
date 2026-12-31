@@ -3364,7 +3364,6 @@
   };
 
   var account = { user: null };
-  var resetNotice = "";
   var mineBarTimer;
 
   function api(path, options) {
@@ -3666,9 +3665,25 @@
   }
 
   /* ---------- Email 註冊/登入彈窗（含修改密碼、忘記密碼） ---------- */
+  var AUTH_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   var authMode = "login"; // login | register | change | forgot
   var forgotStep = "email"; // email | confirm
   var forgotEmail = "";
+  var authReqSeq = 0;
+
+  function authSetBusy(busy) {
+    $("auth-submit").disabled = busy;
+    $("auth-switch").disabled = busy;
+    $("auth-forgot").disabled = busy;
+  }
+
+  function authShowErr(err) {
+    if (err.message === "too many requests, try later" && err.retryAfter) {
+      authSetMsg(authRateLimitText(err.retryAfter), "is-bad");
+    } else {
+      authSetMsg(EA_ERRORS[err.message] || "操作失敗，請稍後再試。", "is-bad");
+    }
+  }
 
   function authApplyMode() {
     var register = authMode === "register";
@@ -3691,7 +3706,7 @@
     // 藏起來的密碼欄若留著不合格式的值仍會參與 HTML5 校驗，切換模式時清掉。
     if (!change) $("auth-newpassword").value = "";
     if (!(register || change)) $("auth-confirm").value = "";
-    if (forgot) $("auth-password").value = "";
+    if (change || forgot) $("auth-password").value = "";
     $("auth-hint").hidden = !forgot;
     if (forgot) {
       $("auth-hint").textContent = confirming
@@ -3739,6 +3754,8 @@
     if (mode) authMode = mode;
     forgotStep = "email";
     forgotEmail = "";
+    authReqSeq++;
+    authSetBusy(false);
     $("auth-modal").hidden = !open;
     /* 滾動鎖由 syncBodyLock 按「回報/註冊彈窗任一開著」派生，auth 疊在回報
        彈窗之上關閉時也不會誤解底層的鎖。 */
@@ -3771,7 +3788,7 @@
       authSetMsg(EA_ERRORS["login is required"], "is-bad");
       return;
     }
-    if (!change && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) {
+    if (!change && !AUTH_EMAIL_RE.test(payload.email)) {
       authSetMsg(EA_ERRORS["invalid email"], "is-bad");
       return;
     }
@@ -3785,8 +3802,8 @@
       return;
     }
 
-    var btn = $("auth-submit");
-    btn.disabled = true;
+    var seq = ++authReqSeq;
+    authSetBusy(true);
     authSetMsg("");
 
     var url = register
@@ -3799,6 +3816,8 @@
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload)
     }).then(function (body) {
+      if (seq !== authReqSeq) return;
+      authSetBusy(false);
       if (change) {
         authSetMsg("密碼已修改，下次請用新密碼登入。", "is-ok");
         $("auth-newpassword").value = "";
@@ -3812,13 +3831,9 @@
       // 可能是從回報彈窗的訪客視圖進來的：彈窗留在原處，把視圖切成已登入。
       if (!$("fb-modal").hidden) fbSetOpen(true);
     }).catch(function (err) {
-      if (err.message === "too many requests, try later" && err.retryAfter) {
-        authSetMsg(authRateLimitText(err.retryAfter), "is-bad");
-      } else {
-        authSetMsg(EA_ERRORS[err.message] || "操作失敗，請稍後再試。", "is-bad");
-      }
-    }).then(function () {
-      btn.disabled = false;
+      if (seq !== authReqSeq) return;
+      authSetBusy(false);
+      authShowErr(err);
     });
   }
 
@@ -3826,19 +3841,21 @@
   function submitForgot() {
     var step1 = forgotStep === "email";
     var email = step1 ? $("auth-email").value.trim() : forgotEmail;
-    if (step1 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (step1 && !AUTH_EMAIL_RE.test(email)) {
       authSetMsg(EA_ERRORS["invalid email"], "is-bad");
       return;
     }
 
-    var btn = $("auth-submit");
-    btn.disabled = true;
+    var seq = ++authReqSeq;
+    authSetBusy(true);
     authSetMsg("");
     api(step1 ? "/api/auth/reset-password/check" : "/api/auth/reset-password/send", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: email })
     }).then(function () {
+      if (seq !== authReqSeq) return;
+      authSetBusy(false);
       if (step1) {
         forgotEmail = email;
         forgotStep = "confirm";
@@ -3852,29 +3869,27 @@
       authApplyMode();
       authSetMsg("已寄出重設用的初始密碼與登入連結，請到信箱查看。", "is-ok");
     }).catch(function (err) {
-      if (err.message === "too many requests, try later" && err.retryAfter) {
-        authSetMsg(authRateLimitText(err.retryAfter), "is-bad");
-      } else {
-        authSetMsg(EA_ERRORS[err.message] || "操作失敗，請稍後再試。", "is-bad");
-      }
-    }).then(function () {
-      btn.disabled = false;
+      if (seq !== authReqSeq) return;
+      authSetBusy(false);
+      authShowErr(err);
     });
   }
 
-  // 信箱重設連結會導回 /?reset_token=...：拿令牌向後端確認，成功即改密並登入。
+  // 信箱重設連結會導回 /?reset_token=...：拿令牌向後端確認，成功即改密並登入，失敗回傳提示文案。
   function consumeResetToken() {
     var url = new URL(window.location.href);
     var token = url.searchParams.get("reset_token");
-    if (!token) return Promise.resolve();
+    if (!token) return Promise.resolve("");
     url.searchParams.delete("reset_token");
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
     return api("/api/auth/reset-password/confirm", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ token: token })
-    }).catch(function (err) {
-      resetNotice = EA_ERRORS[err.message] || "操作失敗，請稍後再試。";
+    }).then(function () {
+      return "";
+    }, function (err) {
+      return EA_ERRORS[err.message] || "操作失敗，請稍後再試。";
     });
   }
 
@@ -3882,20 +3897,19 @@
   // 那时 /api/me 不会回 JSON。与其留一个按下去没反应的按钮，不如把帐号与回报
   // 入口整个藏起来，静态目录本身照常可用。
   function loadAccount() {
-    consumeResetToken().then(function () {
-      return Promise.all([api("/api/me"), api("/api/auth/providers")]);
-    }).then(function (results) {
-      account.user = results[0].user;
-      availableProviders = results[1].providers || ["github"];
-      $("acct").hidden = false;
-      $("fb-cta").hidden = false;
-      syncAccountUi();
-      syncFbCount();
-      if (resetNotice) {
-        authSetOpen(true, "login");
-        authSetMsg(resetNotice, "is-bad");
-        resetNotice = "";
-      }
+    consumeResetToken().then(function (notice) {
+      return Promise.all([api("/api/me"), api("/api/auth/providers")]).then(function (results) {
+        account.user = results[0].user;
+        availableProviders = results[1].providers || ["github"];
+        $("acct").hidden = false;
+        $("fb-cta").hidden = false;
+        syncAccountUi();
+        syncFbCount();
+        if (notice) {
+          authSetOpen(true, "login");
+          authSetMsg(notice, "is-bad");
+        }
+      });
     }).catch(function () {});
   }
 
