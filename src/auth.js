@@ -106,7 +106,7 @@ function notifyAuth(env, ctx, request, title, { login, provider, email }) {
 // Callback —— 校验 state + provider cookie，换 token，写 session
 // ---------------------------------------------------------------------------
 
-export async function callback(request, env, url, provider = "github", ctx) {
+export async function callback(request, env, url, provider, ctx) {
   const cfg = PROVIDERS[provider];
   if (!cfg) throw new HttpError(400, "unknown provider");
 
@@ -376,7 +376,7 @@ async function rlCheck(env, prefix, limit) {
   }
 }
 
-// 尝试即计次：用于注册与登录，失败/成功都占配额。
+// 尝试即计次：失败/成功都占配额（用于注册、登录、改密与重设 IP 限流）。
 async function rlGuard(env, prefix, limit) {
   await rlCheck(env, prefix, limit);
   await rlBump(env, prefix);
@@ -429,7 +429,7 @@ export async function register(request, env, ctx) {
 
   const user = await userById(env, id);
   const sid = await issueSession(env, id);
-  notifyAuth(env, ctx, request, "新注册", { login: user.login, provider: "email", email });
+  notifyAuth(env, ctx, request, "新注册", user);
   return json({ user }, { headers: { "set-cookie": cookieHeader("sess", sid, SESSION_TTL) } });
 }
 
@@ -454,7 +454,7 @@ export async function passwordLogin(request, env, ctx) {
 
   const user = await userById(env, row.id);
   const sid = await issueSession(env, row.id);
-  notifyAuth(env, ctx, request, "用户登录", { login: user.login, provider: "email", email: user.email });
+  notifyAuth(env, ctx, request, "用户登录", user);
   return json({ user }, { headers: { "set-cookie": cookieHeader("sess", sid, SESSION_TTL) } });
 }
 
@@ -500,10 +500,11 @@ function emailUserByAddress(env, email) {
     .first();
 }
 
-// 前端第一步行輸入信箱：明確告知是否註冊過，再做二次確認。
+// 前端第一步輸入信箱：明確告知是否註冊過，並先檢查單信箱寄送限流，再做二次確認。
 export async function resetCheck(request, env) {
   const email = await readResetEmail(request);
   await rlGuard(env, `resetip:${clientIp(request)}`, 10);
+  await rlCheck(env, `reset:${email}`, 3);
 
   const row = await emailUserByAddress(env, email);
   if (!row) throw new HttpError(404, "email not registered");
@@ -520,15 +521,6 @@ export async function resetSend(request, env) {
 
   const token = generateResetToken();
   const initialPassword = generateResetPassword();
-  const hash = await hashPassword(initialPassword);
-
-  // 新信寄出成功後才讓舊連結失效；寄送失敗時舊連結仍可使用。
-  const previous = await env.SESSIONS.get(`reset_of:${row.id}`);
-  await env.SESSIONS.put(`reset:${token}`, JSON.stringify({ uid: row.id, hash }), {
-    expirationTtl: RESET_TTL,
-  });
-  await env.SESSIONS.put(`reset_of:${row.id}`, token, { expirationTtl: RESET_TTL });
-
   const link = `${trustedOrigin(request, env)}/?reset_token=${encodeURIComponent(token)}`;
   const ok = await sendEmail(env, {
     to: email,
@@ -549,17 +541,15 @@ export async function resetSend(request, env) {
       `之後可在站上的「修改密碼」改成自己記得的密碼。</p>` +
       `<p style="color:#888;">如果這不是你本人的操作，忽略此信即可。</p>`,
   });
+  if (!ok) throw new HttpError(502, "email send failed, try later");
 
-  if (!ok) {
-    await env.SESSIONS.delete(`reset:${token}`);
-    if (previous) {
-      await env.SESSIONS.put(`reset_of:${row.id}`, previous, { expirationTtl: RESET_TTL });
-    } else {
-      await env.SESSIONS.delete(`reset_of:${row.id}`);
-    }
-    throw new HttpError(502, "email send failed, try later");
-  }
-
+  // 寄送成功才寫入新令牌、更新指標並刪除舊令牌；寄送失敗時不動 KV、舊令牌保留。
+  const hash = await hashPassword(initialPassword);
+  const previous = await env.SESSIONS.get(`reset_of:${row.id}`);
+  await env.SESSIONS.put(`reset:${token}`, JSON.stringify({ uid: row.id, hash }), {
+    expirationTtl: RESET_TTL,
+  });
+  await env.SESSIONS.put(`reset_of:${row.id}`, token, { expirationTtl: RESET_TTL });
   if (previous) await env.SESSIONS.delete(`reset:${previous}`);
   await rlBump(env, `reset:${email}`);
   return json({ ok: true });
@@ -586,8 +576,8 @@ export async function resetConfirm(request, env, ctx) {
 
   await rlClear(env, `login:${user.email}`);
   const sid = await issueSession(env, user.id);
-  notifyAuth(env, ctx, request, "用户登录", { login: user.login, provider: "email", email: user.email });
-  return json({ user }, { headers: { "set-cookie": cookieHeader("sess", sid, SESSION_TTL) } });
+  notifyAuth(env, ctx, request, "用户登录", user);
+  return json({ ok: true }, { headers: { "set-cookie": cookieHeader("sess", sid, SESSION_TTL) } });
 }
 
 // ---------------------------------------------------------------------------
@@ -626,7 +616,7 @@ export async function changePassword(request, env) {
 // Session 管理（provider 无关，不改动）
 // ---------------------------------------------------------------------------
 
-// OAuth callback 與信箱註冊/登入三條路共用：session 只存 users.id，
+// OAuth callback、信箱註冊/登入與重設連結登入共用：session 只存 users.id，
 // 其餘資料一律查庫，改暱稱或頭像後下一請求即生效。
 async function issueSession(env, userId) {
   const sid = crypto.randomUUID();
